@@ -12,6 +12,7 @@ namespace PortTray {
         [DataMember(IsRequired=true)] public string id, name, purpose, harness, workspace, entry, kind;
         [DataMember] public string log, schedule, taskPath, serviceName, stopHint, updated, stopMode;
         [DataMember(EmitDefaultValue=false)] public string webUiUrl;
+        [DataMember(EmitDefaultValue=false)] public string startWith;
         [DataMember] public int[] ports;
     }
     #pragma warning restore 0649
@@ -28,6 +29,9 @@ namespace PortTray {
                         if(r.webUiUrl!=null) {
                             try { r.webUiUrl=WebPanels.Parse(r.webUiUrl).AbsoluteUri; }
                             catch(FormatException ex){warnings.Add("登记 "+r.id+"："+ex.Message);r.webUiUrl=null;}
+                        }
+                        if(r.startWith!=null&&!PanelLauncher.Supported(r)) {
+                            warnings.Add("登记 "+r.id+"：按需启动配置无效，只保留查看。");r.startWith=null;
                         }
                         result.Add(r);
                     }

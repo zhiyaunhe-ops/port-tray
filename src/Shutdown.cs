@@ -19,21 +19,6 @@ namespace PortTray {
         [DllImport("kernel32.dll",SetLastError=true)]static extern bool TerminateProcess(SafeProcessHandle h,uint code);
         [DllImport("kernel32.dll")]static extern uint WaitForSingleObject(SafeProcessHandle h,uint ms);
         static bool Same(string x,string y){return String.Equals((x??"").Replace('/','\\'),(y??"").Replace('/','\\'),StringComparison.OrdinalIgnoreCase);}
-        static bool Owns(ManagementBaseObject w,string entry) {
-            var a=Launch.Split(Convert.ToString(w["CommandLine"])); if(a.Length<2)return false;
-            string host=Path.GetFileNameWithoutExtension(Convert.ToString(w["Name"])).ToLowerInvariant();
-            string ext=Path.GetExtension(entry).ToLowerInvariant();
-            if((host=="python"||host=="pythonw")&&(ext==".py"||ext==".pyw")){
-                int i=1;while(i<a.Length && new[]{"-u","-B","-I","-E","-s","-S","-O","-OO","-Xutf8"}.Contains(a[i]))i++;
-                return i<a.Length && Same(a[i],entry);
-            }
-            if(host=="node"&&new[]{".js",".mjs",".cjs"}.Contains(ext))return Same(a[1],entry);
-            if(host=="pwsh" && ext==".ps1"){
-                int i=1;while(i<a.Length && new[]{"-NoProfile","-NoLogo","-NonInteractive"}.Contains(a[i],StringComparer.OrdinalIgnoreCase))i++;
-                return i+1<a.Length && a[i].Equals("-File",StringComparison.OrdinalIgnoreCase) && Same(a[i+1],entry);
-            }
-            return false;
-        }
         static void Check(string expected,string actual){if(expected!=null && !String.Equals(expected,actual,StringComparison.Ordinal))throw new InvalidOperationException("目标已变化，请重新预览。");}
         internal static StopPlan Run(string id,string expected) {
             var problems=new List<string>();var all=Registrations.Read(problems);var r=all.SingleOrDefault(x=>x.id==id);
@@ -53,7 +38,7 @@ namespace PortTray {
             if(all.Count(o=>Same(o.entry,r.entry))!=1)throw new InvalidOperationException("入口由多项登记共用，不能唯一归属。");
             var ids=new List<int>();
             using(var q=new ManagementObjectSearcher("SELECT ProcessId,Name,CommandLine FROM Win32_Process"))using(var group=q.Get())
-                foreach(ManagementBaseObject w in group)using(w)if(Owns(w,r.entry))ids.Add(Convert.ToInt32(w["ProcessId"]));
+                foreach(ManagementBaseObject w in group)using(w)if(Launch.OwnsScript(w,r.entry))ids.Add(Convert.ToInt32(w["ProcessId"]));
             if(ids.Count!=1)throw new InvalidOperationException("需要唯一一个以登记脚本为入口的进程；实际："+ids.Count);
             int pid=ids[0]; if(pid==Process.GetCurrentProcess().Id)throw new InvalidOperationException("不能在这里结束托盘自身。");
             using(var handle=OpenProcess(0x1000|0x100000|(expected==null?0:1),false,pid)){
@@ -61,7 +46,7 @@ namespace PortTray {
                 long born,exit,k,u;if(!GetProcessTimes(handle,out born,out exit,out k,out u))throw new Win32Exception(Marshal.GetLastWin32Error());
                 string key="process:"+pid+":"+born; Check(expected,key);
                 using(var q=new ManagementObjectSearcher("SELECT Name,CommandLine FROM Win32_Process WHERE ProcessId="+pid))using(var rows=q.Get()){
-                    if(!rows.Cast<ManagementBaseObject>().Any(w=>Owns(w,r.entry)))throw new InvalidOperationException("进程入口已经变化。");
+                    if(!rows.Cast<ManagementBaseObject>().Any(w=>Launch.OwnsScript(w,r.entry)))throw new InvalidOperationException("进程入口已经变化。");
                 }
                 using(var q=new ManagementObjectSearcher("SELECT CreationDate,ExecutablePath FROM Win32_Process WHERE ParentProcessId="+pid))using(var children=q.Get()){
                     string consoleHost=Path.Combine(Environment.SystemDirectory,"conhost.exe");

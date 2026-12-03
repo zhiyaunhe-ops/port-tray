@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -17,6 +18,9 @@ namespace PortTray {
         readonly CheckBox extra=new CheckBox();
         readonly List<Button> nav=new List<Button>();
         readonly Action<string> launchBrowser;
+        readonly HashSet<string> starting=new HashSet<string>();
+        readonly CancellationTokenSource lifetime=new CancellationTokenSource();
+        static readonly Color LinkBlue=Color.FromArgb(0,88,172);
         string section=Inventory.Registered; Inventory data; List<Entry> visible=new List<Entry>();
         bool busy, updating, portsExtra, startsExtra;
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,string s);
@@ -62,12 +66,13 @@ namespace PortTray {
             foreach(var item in new[]{new {N="名称",W=27},new {N="PID",W=8}, new {N="端口",W=27},new {N="状态",W=12},new {N="来源",W=26}}) {
                 var c=new DataGridViewTextBoxColumn{HeaderText=item.N,FillWeight=item.W,MinimumWidth=50,SortMode=DataGridViewColumnSortMode.NotSortable};grid.Columns.Add(c);
             }
-            grid.CellValueNeeded+=(s,e)=>{if(e.RowIndex<0||e.RowIndex>=visible.Count)return; var r=visible[e.RowIndex]; e.Value=new[]{r.Name+(r.Url==null?"":"  ↗"),r.Pid>0?r.Pid.ToString():"—",r.Value,r.Status,r.Source}[e.ColumnIndex];};
-            grid.CellMouseDoubleClick+=(s,e)=>{
-                if(e.Button==MouseButtons.Left&&e.ColumnIndex>=0&&e.RowIndex>=0&&e.RowIndex<visible.Count)OpenPanel(visible[e.RowIndex]);
-            };
-            grid.KeyDown+=(s,e)=>{var r=Selected();if(e.KeyCode==Keys.Enter&&r!=null&&r.Url!=null){e.SuppressKeyPress=true;OpenPanel(r);}};
-            grid.CellToolTipTextNeeded+=(s,e)=>{if(e.RowIndex>=0&&e.RowIndex<visible.Count&&visible[e.RowIndex].Url!=null)e.ToolTipText="双击打开 "+visible[e.RowIndex].Url;};
+            grid.CellValueNeeded+=(s,e)=>{if(e.RowIndex<0||e.RowIndex>=visible.Count)return; var r=visible[e.RowIndex];
+                string state=starting.Contains(r.StartPanelId)?"等待网页就绪":r.Status;
+                e.Value=new[]{r.Name,r.Pid>0?r.Pid.ToString():"—",r.Value,state,r.Source}[e.ColumnIndex];};
+            grid.CellContentClick+=(s,e)=>{if(e.ColumnIndex==0&&e.RowIndex>=0&&e.RowIndex<visible.Count)OpenPanel(visible[e.RowIndex]);};
+            grid.KeyDown+=(s,e)=>{var r=Selected();if(e.KeyCode==Keys.Enter&&r!=null&&r.HasPanel){e.SuppressKeyPress=true;OpenPanel(r);}};
+            grid.CellToolTipTextNeeded+=(s,e)=>{if(e.ColumnIndex!=0||e.RowIndex<0||e.RowIndex>=visible.Count)return;
+                var r=visible[e.RowIndex];if(r.HasPanel)e.ToolTipText=r.Url!=null?"打开 "+r.Url:"启动面板，网页就绪后打开";};
             grid.SelectionChanged+=(s,e)=>{if(!updating) ShowDetail();};
             var foot=new Panel{Dock=DockStyle.Bottom,Height=28,BackColor=Color.White};
             status.Dock=DockStyle.Fill; status.TextAlign=ContentAlignment.MiddleLeft;status.Padding=new Padding(22,0,0,0);status.ForeColor=Muted;foot.Controls.Add(status);
@@ -136,6 +141,12 @@ namespace PortTray {
             else if(section==Inventory.Starts)q=q.OrderBy(r=>r.Value=="计划任务"?0:r.Value=="登录启动"?1:2).ThenBy(r=>r.Name);
             else q=q.OrderBy(r=>r.Name.StartsWith("DSH +")?0:1).ThenBy(r=>r.Name);
             var next=q.ToList();updating=true; visible=next;grid.RowCount=visible.Count;
+            for(int i=0;i<visible.Count;i++){
+                bool link=grid[0,i] is DataGridViewLinkCell;
+                if(visible[i].HasPanel&&!link)
+                    grid[0,i]=new DataGridViewLinkCell{LinkColor=LinkBlue,ActiveLinkColor=LinkBlue,VisitedLinkColor=LinkBlue,TrackVisitedState=false,LinkBehavior=LinkBehavior.AlwaysUnderline};
+                else if(!visible[i].HasPanel&&link)grid[0,i]=new DataGridViewTextBoxCell();
+            }
             if(visible.Count>0) {int old=previous==null?-1:visible.FindIndex(r=>r.Name==previous.Name&&r.Pid==previous.Pid&&r.Value==previous.Value&&r.Detail==previous.Detail);
                 grid.CurrentCell=grid[0,Math.Max(0,old)];} grid.Invalidate();updating=false;ShowDetail();
             if(data!=null) {
@@ -144,13 +155,29 @@ namespace PortTray {
             }
         }
         Entry Selected(){int i=grid.CurrentCell==null?-1:grid.CurrentCell.RowIndex; return i>=0&&i<visible.Count?visible[i]:null;}
-        void OpenPanel(Entry r) {
-            if(r==null||r.Url==null)return;
-            try{launchBrowser(r.Url);}catch(Exception ex){MessageBox.Show(this,ex.Message,"无法打开浏览器");}
+        async void OpenPanel(Entry r) {
+            if(r==null||!r.HasPanel)return;
+            string id=r.StartPanelId;
+            if(id!=null&&!starting.Add(id))return;
+            try{
+                string url=r.Url;
+                if(id!=null){
+                    var record=data.Rows.Single(x=>x.Group==Inventory.Registered&&x.Id==id).Registration;
+                    status.Text="正在准备 "+record.name+"，等待网页就绪…";grid.Invalidate();ShowDetail();
+                    var token=lifetime.Token;
+                    url=await Task.Run(()=>PanelLauncher.Ready(record,token),token);
+                }
+                if(!IsDisposed){launchBrowser(url);if(id!=null)LoadNow();}
+            }catch(OperationCanceledException){}catch(Exception ex){
+                if(!IsDisposed)status.Text="未能打开面板："+ex.Message;
+            }finally{if(id!=null){starting.Remove(id);if(!IsDisposed){grid.Invalidate();ShowDetail();}}}
         }
+        protected override void OnFormClosed(FormClosedEventArgs e){lifetime.Cancel();base.OnFormClosed(e);}
         void ShowDetail() {
             var r=Selected(); detailTitle.Text=r==null?(data==null?"":"没有匹配项"):r.Name;detail.Text=r==null?"":r.Detail;
-            detail.SelectionStart=0;detail.SelectionLength=0;detail.ScrollToCaret();open.Visible=r!=null&&r.Url!=null;
+            detail.SelectionStart=0;detail.SelectionLength=0;detail.ScrollToCaret();open.Visible=r!=null&&r.HasPanel;
+            bool waiting=r!=null&&starting.Contains(r.StartPanelId);
+            open.Enabled=!waiting;open.Text=waiting?"等待网页就绪…":r!=null&&r.Url==null&&r.StartPanelId!=null?"启动并打开":"打开面板 ↗";
             stop.Visible=r!=null&&r.Id!=null&&(r.StopMode=="process"||r.StopMode=="task");
             stop.Enabled=stop.Visible&&r.Status=="运行中";
         }

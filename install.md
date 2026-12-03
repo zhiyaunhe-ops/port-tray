@@ -38,6 +38,7 @@ Get-Item "$HOME/.agents/skills/background-register" | Select-Object LinkType, Ta
 
 ```powershell
 ./build.ps1 -Test
+pwsh -NoProfile -STA -File ./tests/on-demand.ps1
 ```
 
-检查使用临时回环套接字核对 TCP/UDP 的 PID 和端点，用当前用户可读取的本机数据检验筛选和界面渲染。生成物在忽略提交的 `build/` 内；界面预览包含本机信息，不要上传。
+第一条命令检查 TCP/UDP 端点与 PID、筛选和界面渲染。第二条用临时面板检查按需启动：网页先返回 503，再返回 200，只有就绪后才触发打开；同时检查端口冲突和重复点击。生成物在忽略提交的 `build/` 内；界面预览包含本机信息，不要上传。

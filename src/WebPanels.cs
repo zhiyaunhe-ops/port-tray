@@ -12,7 +12,7 @@ namespace PortTray {
                 throw new FormatException("Web UI 必须是没有用户凭据的 HTTP(S) 地址。");
             return url;
         }
-        static bool Matches(SocketRow e,Uri url) {
+        internal static bool Matches(SocketRow e,Uri url) {
             if(e.Protocol!="TCP"||e.State!="监听"||e.Port!=url.Port)return false;
             string host=url.DnsSafeHost;
             IPAddress local;
@@ -37,6 +37,7 @@ namespace PortTray {
             var builtIn=rows.Where(r=>r.Group==Inventory.Billion&&r.Url!=null).ToList();
             var records=rows.Where(r=>r.Group==Inventory.Registered).ToList();
             foreach(var r in records) {
+                if(r.Registration.startWith!=null)r.StartPanelId=r.Id;
                 if(!String.IsNullOrEmpty(r.Registration.webUiUrl)) {
                     var url=new Uri(r.Registration.webUiUrl);
                     if(!url.IsLoopback||r.Endpoints.Any(e=>Matches(e,url)))r.Url=url.AbsoluteUri;
@@ -45,7 +46,12 @@ namespace PortTray {
                         ||Launch.IsBiliPath(r.Registration.entry)&&r.Endpoints.Any(e=>e.Pid==b.Pid&&Matches(e,new Uri(b.Url)))).Select(b=>b.Url));
                 }
             }
-            var byId=records.Where(r=>r.Url!=null).ToDictionary(r=>r.Id);
+            var byId=records.ToDictionary(r=>r.Id);
+            foreach(var alias in rows.Where(r=>r.Group==Inventory.Billion&&r.RelatedIds!=null&&r.RelatedIds.Count==1)){
+                Entry owner;
+                if(byId.TryGetValue(alias.RelatedIds[0],out owner)&&owner.StartPanelId!=null
+                    &&(alias.Pid==0||alias.Url==owner.Registration.webUiUrl))alias.StartPanelId=owner.Id;
+            }
             foreach(var row in rows.Where(r=>r.Group==Inventory.Apps||r.Group==Inventory.Ports||r.Group==Inventory.Starts
                 ||r.Group==Inventory.Billion&&r.Pid>0&&r.Url==null)) {
                 bool processRow=row.Group==Inventory.Apps||row.Group==Inventory.Billion;
@@ -53,7 +59,7 @@ namespace PortTray {
                 foreach(var b in builtIn.Where(b=>b.Pid==row.Pid))
                     if(processRow||row.Group==Inventory.Ports&&Matches(row.Endpoints[0],new Uri(b.Url)))links.Add(b.Url);
                 if(row.RelatedIds!=null)foreach(string id in row.RelatedIds){
-                    Entry r;if(!byId.TryGetValue(id,out r))continue;
+                    Entry r;if(!byId.TryGetValue(id,out r)||r.Url==null)continue;
                     var url=new Uri(r.Url);
                     if(row.Group==Inventory.Starts||processRow&&(r.MatchedPids.Contains(row.Pid)
                         ||r.Endpoints.Any(e=>e.Pid==row.Pid&&ServesPanel(e,r,url)))

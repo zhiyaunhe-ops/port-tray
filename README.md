@@ -23,7 +23,18 @@ cd port-tray
 
 按 **F5** 刷新，**Ctrl+F** 筛选，关闭窗口回到托盘。只有打开窗口、手动刷新或 API 请求时才扫描。程序不启动 HTTP 服务器。
 
-**双击带 ↗ 的行**，即可用默认浏览器打开对应的 Web UI；也可以选中后按 **Enter** 或点「打开面板」。Billion Context 的代理面板随实际监听端口更新。其他任务在登记时用 `-WebUiUrl 'http://127.0.0.1:8080/dashboard/'` 指明真实入口（包括页面路径）。回环地址只在所属任务监听对应端点时可打开；未登记为网页的端口不会被当成 HTTP 服务。
+**单击蓝色带下划线的名称**即可打开 Web UI；鼠标移到链接上会变成手形。点 PID、端口或状态只选中该行。也可以选中后按 **Enter**。Billion Context 的代理面板随实际监听端口更新；其他面板用 `-WebUiUrl` 登记完整页面地址。
+
+想让未运行的本机面板也能点开？对自行监听回环地址的**独立按需脚本**，登记时同时指定解释器，例如：
+
+```powershell
+& "$env:LOCALAPPDATA/PortTray/skills/background-register/scripts/register.ps1" `
+  -Id project-panel -Name '项目面板' -Purpose '查看项目运行记录' -Harness 'Codex' -Kind '按需' `
+  -Workspace 'D:\Work\project' -Entry 'D:\Work\project\panel.py' `
+  -WebUiUrl 'http://127.0.0.1:8080/dashboard/' -StartWith 'D:\Work\project\.venv\Scripts\python.exe'
+```
+
+第一次点击会在登记的工作区启动脚本；已有实例则复用。托盘确认该进程持有监听端口，并收到页面的 HTTP 成功响应（或登录质询）后才打开浏览器。端口被其他进程占用、启动失败或 20 秒内网页仍未就绪时，窗口底部会说明原因。仅登记 Web UI 地址不会授予启动权限。
 
 ## 让 Harness 在交付后台任务时登记
 
@@ -68,6 +79,6 @@ $request = @{ op='shutdown'; id=$plan.data.id; target=$plan.data.target } | Conv
 
 其他语言可连接 `\\.\pipe\PortTray.v1.<用户 SID>.<会话 ID>`，发送一行不超过 8 KiB 的 JSON。管道拒绝远程客户端，并以当前用户的普通权限工作。相同用户下运行的程序可以读取本机清单和调用已启用的停止操作，因此只为适合被自动化停止的任务开启该能力。
 
-读取 Web UI 时，`Registration.webUiUrl` 是显式登记的地址，行上的 `Url` 是托盘双击会打开的地址。没有可打开的页面时，`Url` 为 `null`。
+读取 Web UI 时，`Registration.webUiUrl` 是显式登记的地址，行上的 `Url` 是当前匹配的网页地址。离线时 `Url` 仍可为 `null`；`StartPanelId` 标识点击后可启动或等待就绪的登记项。
 
 [MIT 许可证](LICENSE)

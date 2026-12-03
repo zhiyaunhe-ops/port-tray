@@ -38,12 +38,42 @@ namespace PortTray {
             }
             w.Present(sample);w.SelectGroup(Inventory.Registered);w.Filter("Web server");
             var grid=w.Controls.OfType<DataGridView>().Single();
-            var dbl=typeof(DataGridView).GetMethod("OnCellMouseDoubleClick",BindingFlags.Instance|BindingFlags.NonPublic);
-            Action<int,MouseButtons> click=(i,b)=>dbl.Invoke(grid,new object[]{new DataGridViewCellMouseEventArgs(0,i,1,1,new MouseEventArgs(b,2,1,1,0))});
-            click(0,MouseButtons.Left);click(-1,MouseButtons.Left);click(0,MouseButtons.Right);
-            w.Filter("Offline");click(0,MouseButtons.Left);
-            Need(opened.SequenceEqual(new[]{url}),"只允许双击有 Web UI 的数据行打开浏览器");
+            var link=grid[0,0] as DataGridViewLinkCell;
+            Need(link!=null&&link.LinkColor.B>link.LinkColor.R&&link.LinkBehavior==LinkBehavior.AlwaysUnderline,"名称应为蓝色原生超链接");
+            Click(grid,0,0);Click(grid,0,-1);Click(grid,1,0);
+            w.Filter("Offline");Need(!(grid[0,0] is DataGridViewLinkCell),"普通名称不应显示为链接");Click(grid,0,0);
+            Need(opened.SequenceEqual(new[]{url}),"只允许单击可用面板的名称打开浏览器");
+            offline.Registration.startWith=@"C:\Python\python.exe";
+            var alias=new Entry{Group=Inventory.Billion,Name="总览",RelatedIds=new List<string>{offline.Id}};
+            sample.Rows.Add(alias);WebPanels.Attach(sample.Rows);
+            Need(alias.StartPanelId==offline.Id&&offline.StartPanelId==offline.Id&&alias.Url==null,"离线总览应在两个标签中都可以按需启动");
             w.Filter("");
+        }
+        static void Click(DataGridView grid,int col,int row){
+            typeof(DataGridView).GetMethod("OnCellContentClick",BindingFlags.Instance|BindingFlags.NonPublic)
+                .Invoke(grid,new object[]{new DataGridViewCellEventArgs(col,row)});
+        }
+        public static void OnDemand(string id,string dir,string iconPath) {
+            var inv=Inventory.ReadLocal();var item=inv.Rows.Single(r=>r.Group==Inventory.Registered&&r.Id==id);
+            Need(item.Url==null&&item.StartPanelId==id,"测试面板应处于待启动状态");
+            var token=System.Threading.CancellationToken.None;
+            var occupied=new TcpListener(IPAddress.Loopback,new Uri(item.Registration.webUiUrl).Port);
+            occupied.Start();
+            try{bool refused=false;try{PanelLauncher.Ready(item.Registration,token);}catch(InvalidOperationException ex){refused=ex.Message.Contains("其他进程");}
+                Need(refused&&!File.Exists(Path.Combine(dir,"pids")),"端口已被占用时不得启动");}finally{occupied.Stop();}
+            Dpi.Initialize();Application.EnableVisualStyles();
+            var opened=new List<string>();
+            using(var icon=new Icon(iconPath))using(var w=new Window(icon,u=>{
+                Need(File.Exists(Path.Combine(dir,"ready")),"浏览器打开早于 HTTP 就绪");opened.Add(u);
+            })){
+                w.StartPosition=FormStartPosition.Manual;w.Location=new Point(-24000,-24000);w.ShowInTaskbar=false;w.Show();
+                w.Present(inv);w.Filter(item.Name);var grid=w.Controls.OfType<DataGridView>().Single();
+                Need(w.VisibleRows==1&&grid[0,0] is DataGridViewLinkCell,"离线名称应可单击");
+                Click(grid,0,0);Click(grid,0,0);
+                var time=Stopwatch.StartNew();while(opened.Count==0&&time.ElapsedMilliseconds<25000){Application.DoEvents();System.Threading.Thread.Sleep(20);}
+                Need(opened.SequenceEqual(new[]{item.Registration.webUiUrl}),"应在网页就绪后仅打开一次");
+                Need(PanelLauncher.Ready(item.Registration,token)==opened[0]&&File.ReadAllLines(Path.Combine(dir,"pids")).Length==1,"应复用现有进程");
+            }
         }
         [STAThread] public static void Main(string[] args) {
             var timer=Stopwatch.StartNew();
