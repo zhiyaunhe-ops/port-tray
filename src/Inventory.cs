@@ -185,6 +185,7 @@ namespace PortTray {
                 Rows.Add(new Entry{Group=Billion,Name="DSH + YonCode 总览",Status=busy?"端口已占用":"未监听",Value="预设 TCP 8769",Source="本机已安装",Port=8769,
                     Detail="总览脚本："+dashboard+"\r\n手动启动：python \""+dashboard+"\"\r\n打开地址：http://127.0.0.1:8769/"});
             }
+            WebPanels.Attach(Rows);
         }
         void AddPort(SocketRow e,string name,string src,string detail) {
             string value=e.Protocol+"  "+SocketRow.Address(e.Local,e.Port);

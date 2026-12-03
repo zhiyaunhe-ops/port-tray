@@ -16,6 +16,7 @@ namespace PortTray {
         readonly Button reload=new Button(), open=new Button(), stop=new Button();
         readonly CheckBox extra=new CheckBox();
         readonly List<Button> nav=new List<Button>();
+        readonly Action<string> launchBrowser;
         string section=Inventory.Registered; Inventory data; List<Entry> visible=new List<Entry>();
         bool busy, updating, portsExtra, startsExtra;
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,string s);
@@ -29,7 +30,9 @@ namespace PortTray {
             var l=new Label{Text=text,AutoSize=true,Location=new Point(x,y),ForeColor=Ink,Font=Face(size,bold?FontStyle.Bold:FontStyle.Regular)};
             parent.Controls.Add(l); return l;
         }
-        public Window(Icon icon) {
+        public Window(Icon icon) : this(icon,url=>Process.Start(new ProcessStartInfo(url){UseShellExecute=true})) {}
+        internal Window(Icon icon,Action<string> launchBrowser) {
+            this.launchBrowser=launchBrowser;
             SuspendLayout(); Text="端口与后台"; Icon=icon; Font=Face(10,FontStyle.Regular); BackColor=Color.White; ForeColor=Ink;
             AutoScaleMode=AutoScaleMode.None; ClientSize=new Size(1040,680); MinimumSize=new Size(760,540);
             StartPosition=FormStartPosition.CenterScreen;
@@ -59,7 +62,12 @@ namespace PortTray {
             foreach(var item in new[]{new {N="名称",W=27},new {N="PID",W=8}, new {N="端口",W=27},new {N="状态",W=12},new {N="来源",W=26}}) {
                 var c=new DataGridViewTextBoxColumn{HeaderText=item.N,FillWeight=item.W,MinimumWidth=50,SortMode=DataGridViewColumnSortMode.NotSortable};grid.Columns.Add(c);
             }
-            grid.CellValueNeeded+=(s,e)=>{if(e.RowIndex<0||e.RowIndex>=visible.Count)return; var r=visible[e.RowIndex]; e.Value=new[]{r.Name,r.Pid>0?r.Pid.ToString():"—",r.Value,r.Status,r.Source}[e.ColumnIndex];};
+            grid.CellValueNeeded+=(s,e)=>{if(e.RowIndex<0||e.RowIndex>=visible.Count)return; var r=visible[e.RowIndex]; e.Value=new[]{r.Name+(r.Url==null?"":"  ↗"),r.Pid>0?r.Pid.ToString():"—",r.Value,r.Status,r.Source}[e.ColumnIndex];};
+            grid.CellMouseDoubleClick+=(s,e)=>{
+                if(e.Button==MouseButtons.Left&&e.ColumnIndex>=0&&e.RowIndex>=0&&e.RowIndex<visible.Count)OpenPanel(visible[e.RowIndex]);
+            };
+            grid.KeyDown+=(s,e)=>{var r=Selected();if(e.KeyCode==Keys.Enter&&r!=null&&r.Url!=null){e.SuppressKeyPress=true;OpenPanel(r);}};
+            grid.CellToolTipTextNeeded+=(s,e)=>{if(e.RowIndex>=0&&e.RowIndex<visible.Count&&visible[e.RowIndex].Url!=null)e.ToolTipText="双击打开 "+visible[e.RowIndex].Url;};
             grid.SelectionChanged+=(s,e)=>{if(!updating) ShowDetail();};
             var foot=new Panel{Dock=DockStyle.Bottom,Height=28,BackColor=Color.White};
             status.Dock=DockStyle.Fill; status.TextAlign=ContentAlignment.MiddleLeft;status.Padding=new Padding(22,0,0,0);status.ForeColor=Muted;foot.Controls.Add(status);
@@ -67,9 +75,11 @@ namespace PortTray {
             var info=new Panel{Dock=DockStyle.Bottom,Height=153,BackColor=Color.FromArgb(244,248,248),Width=ClientSize.Width};
             detailTitle.SetBounds(24,9,660,23);detailTitle.Font=Face(10,FontStyle.Bold);detailTitle.ForeColor=Ink;detailTitle.AutoEllipsis=true;
             detailTitle.Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right; info.Controls.Add(detailTitle);
-            ButtonStyle(open,"打开面板 ↗",false);open.SetBounds(894,6,120,28);open.Anchor=AnchorStyles.Top|AnchorStyles.Right;info.Controls.Add(open);
-            open.Click+=(s,e)=>{var r=Selected(); if(r!=null && r.Url!=null)try{Process.Start(new ProcessStartInfo(r.Url){UseShellExecute=true});}catch(Exception ex){MessageBox.Show(this,ex.Message,"无法打开浏览器");}};
-            ButtonStyle(stop,"停止…",false);stop.ForeColor=Color.FromArgb(140,61,40);stop.SetBounds(894,6,120,28);stop.Anchor=AnchorStyles.Top|AnchorStyles.Right;info.Controls.Add(stop);
+            var actions=new FlowLayoutPanel{FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Anchor=AnchorStyles.Top|AnchorStyles.Right};
+            actions.SetBounds(754,6,260,32);info.Controls.Add(actions);
+            ButtonStyle(stop,"停止…",false);stop.ForeColor=Color.FromArgb(140,61,40);stop.Size=new Size(86,28);stop.Margin=Padding.Empty;actions.Controls.Add(stop);
+            ButtonStyle(open,"打开面板 ↗",false);open.Size=new Size(120,28);open.Margin=new Padding(0,0,4,0);actions.Controls.Add(open);
+            open.Click+=(s,e)=>OpenPanel(Selected());
             stop.Click+=async(s,e)=>{var r=Selected();if(r==null||r.Id==null)return;stop.Enabled=false;
                 try{var plan=await Task.Run(()=>Shutdown.Run(r.Id,null));if(IsDisposed)return;
                     if(MessageBox.Show(this,plan.description,"停止已登记任务 · "+r.Name,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes){
@@ -134,6 +144,10 @@ namespace PortTray {
             }
         }
         Entry Selected(){int i=grid.CurrentCell==null?-1:grid.CurrentCell.RowIndex; return i>=0&&i<visible.Count?visible[i]:null;}
+        void OpenPanel(Entry r) {
+            if(r==null||r.Url==null)return;
+            try{launchBrowser(r.Url);}catch(Exception ex){MessageBox.Show(this,ex.Message,"无法打开浏览器");}
+        }
         void ShowDetail() {
             var r=Selected(); detailTitle.Text=r==null?(data==null?"":"没有匹配项"):r.Name;detail.Text=r==null?"":r.Detail;
             detail.SelectionStart=0;detail.SelectionLength=0;detail.ScrollToCaret();open.Visible=r!=null&&r.Url!=null;

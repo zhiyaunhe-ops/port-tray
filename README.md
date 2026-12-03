@@ -23,6 +23,8 @@ cd port-tray
 
 按 **F5** 刷新，**Ctrl+F** 筛选，关闭窗口回到托盘。只有打开窗口、手动刷新或 API 请求时才扫描。程序不启动 HTTP 服务器。
 
+**双击带 ↗ 的行**，即可用默认浏览器打开对应的 Web UI；也可以选中后按 **Enter** 或点「打开面板」。Billion Context 的代理面板随实际监听端口更新。其他任务在登记时用 `-WebUiUrl 'http://127.0.0.1:8080/dashboard/'` 指明真实入口（包括页面路径）。回环地址只在所属任务监听对应端点时可打开；未登记为网页的端口不会被当成 HTTP 服务。
+
 ## 让 Harness 在交付后台任务时登记
 
 共享的 [background-register skill](skills/background-register/SKILL.md) 负责登记、更新和注销。一个逻辑任务沿用同一个 ID；日志只登记路径。登记存放在当前用户的本机目录，不进入项目仓库。托盘未运行时也可以登记。
@@ -65,5 +67,7 @@ $request = @{ op='shutdown'; id=$plan.data.id; target=$plan.data.target } | Conv
 执行前重新核对入口和进程创建时间，或计划任务的实例 GUID。进程重启、PID 被复用或目标变化时，旧请求失效。停止成功后检查目标退出；若响应超时，先查询现状，不要盲目重试。
 
 其他语言可连接 `\\.\pipe\PortTray.v1.<用户 SID>.<会话 ID>`，发送一行不超过 8 KiB 的 JSON。管道拒绝远程客户端，并以当前用户的普通权限工作。相同用户下运行的程序可以读取本机清单和调用已启用的停止操作，因此只为适合被自动化停止的任务开启该能力。
+
+读取 Web UI 时，`Registration.webUiUrl` 是显式登记的地址，行上的 `Url` 是托盘双击会打开的地址。没有可打开的页面时，`Url` 为 `null`。
 
 [MIT 许可证](LICENSE)
