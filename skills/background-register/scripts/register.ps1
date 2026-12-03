@@ -12,6 +12,7 @@ param(
     [Parameter(ParameterSetName='Write')][string]$ServiceName,
     [Parameter(ParameterSetName='Write')][string]$Schedule,
     [Parameter(ParameterSetName='Write')][string]$Log,
+    [Parameter(ParameterSetName='Write')][string]$WebUiUrl,
     [Parameter(ParameterSetName='Write')][ValidateRange(1,65535)][int[]]$Ports,
     [Parameter(ParameterSetName='Write')][string]$StopHint,
     [Parameter(ParameterSetName='Write')][ValidateSet('none','process','task')][string]$StopMode='none',
@@ -34,10 +35,17 @@ foreach ($s in @($Name,$Purpose,$Harness)) {if ([string]::IsNullOrWhiteSpace($s)
 foreach ($s in @($Entry,$Workspace,$Log) | Where-Object {$_}) {if ($s -notmatch '^[a-z]:[\\/]') {throw "使用本机绝对路径：$s"}}
 if (!(Test-Path -LiteralPath $Workspace -PathType Container) -or !(Test-Path -LiteralPath $Entry -PathType Leaf)) {throw '未找到工作区或实际入口文件。'}
 if ($TaskPath -and !$TaskPath.StartsWith('\')) { throw '计划任务要填完整任务路径，如 \LedgerSync。' }
+if ($PSBoundParameters.ContainsKey('WebUiUrl')) {
+    $url=$null
+    if (![uri]::TryCreate($WebUiUrl,[UriKind]::Absolute,[ref]$url) -or !$url.IsWellFormedOriginalString() -or $url.Scheme -notin 'http','https' -or !$url.Host -or $url.UserInfo) {
+        throw 'Web UI 必须是没有用户凭据的 HTTP(S) 地址。'
+    }
+}
 if ($StopMode -eq 'task' -and (!$TaskPath -or $TaskPath -like '\Microsoft\*')) {throw 'task 停止模式需要一个非系统计划任务的完整路径。'}
 if ($StopMode -eq 'process' -and ([IO.Path]::GetExtension($Entry) -notin '.py','.pyw','.js','.mjs','.cjs','.ps1' -or $ServiceName -or $TaskPath)) {throw 'process 只用于独立启动的脚本；计划任务请用 task，服务使用自身管理工具。'}
 $null=New-Item -Type Directory -Path $root -Force
 $record=[ordered]@{id=$Id;name=$Name;purpose=$Purpose;harness=$Harness;kind=$Kind;workspace=(Get-Item -LiteralPath $Workspace).FullName;entry=(Get-Item -LiteralPath $Entry).FullName;updated=(Get-Date -Format o);stopMode=$StopMode}
+if ($PSBoundParameters.ContainsKey('WebUiUrl')) { $record.webUiUrl=$url.AbsoluteUri }
 foreach ($field in 'TaskPath','ServiceName','Schedule','Log','Ports','StopHint') {
     if ($PSBoundParameters.ContainsKey($field)) { $record[$field.Substring(0,1).ToLowerInvariant()+$field.Substring(1)]=$PSBoundParameters[$field] }
 }

@@ -11,6 +11,7 @@ namespace PortTray {
     [DataContract] internal class Record {
         [DataMember(IsRequired=true)] public string id, name, purpose, harness, workspace, entry, kind;
         [DataMember] public string log, schedule, taskPath, serviceName, stopHint, updated, stopMode;
+        [DataMember(EmitDefaultValue=false)] public string webUiUrl;
         [DataMember] public int[] ports;
     }
     #pragma warning restore 0649
@@ -24,6 +25,10 @@ namespace PortTray {
                     using(var f=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
                         var r=(Record)new DataContractJsonSerializer(typeof(Record)).ReadObject(f);
                         if(r==null||r.id!=Path.GetFileNameWithoutExtension(path)||new[]{r.name,r.purpose,r.harness,r.workspace,r.entry,r.kind}.Any(String.IsNullOrWhiteSpace))throw new InvalidDataException("缺少有效的登记字段");
+                        if(r.webUiUrl!=null) {
+                            try { r.webUiUrl=WebPanels.Parse(r.webUiUrl).AbsoluteUri; }
+                            catch(FormatException ex){warnings.Add("登记 "+r.id+"："+ex.Message);r.webUiUrl=null;}
+                        }
                         result.Add(r);
                     }
                 }catch(Exception ex){warnings.Add("登记 "+Path.GetFileName(path)+"："+ex.Message);}
@@ -56,6 +61,7 @@ namespace PortTray {
                 string summary="用途："+r.purpose+"\r\n登记方："+r.harness+"    类型："+r.kind+"\r\n工作区："+r.workspace+"\r\n登记入口："+r.entry
                     +(String.IsNullOrEmpty(r.schedule)?"":"\r\n调度说明："+r.schedule)+(String.IsNullOrEmpty(r.taskPath)?"":"\r\n登记任务："+r.taskPath)
                     +(String.IsNullOrEmpty(r.serviceName)?"":"\r\n登记服务："+r.serviceName)
+                    +(r.webUiUrl==null?"":"\r\nWeb UI："+r.webUiUrl)
                     +(String.IsNullOrEmpty(r.log)?"":"\r\n日志："+r.log)+(r.ports==null||r.ports.Length==0?"":"\r\n预设本地端口："+String.Join(", ",r.ports))
                     +(String.IsNullOrEmpty(r.stopHint)?"":"\r\n如何停止："+r.stopHint)+"\r\n登记更新："+r.updated;
                 string state=pids.Count>0?"运行中":source!=null?source.Status:"未匹配";
