@@ -18,6 +18,8 @@ namespace PortTray {
         [DataMember(EmitDefaultValue=false)] public int[] MatchedPids;
         [DataMember(EmitDefaultValue=false)] public SocketRow[] Endpoints;
         [DataMember(EmitDefaultValue=false)] public List<string> RelatedIds;
+        [DataMember(EmitDefaultValue=false)] public string StartPanelId;
+        public bool HasPanel { get { return Url!=null||StartPanelId!=null; } }
         public string SearchText { get { return Name+"\n"+Status+"\n"+Value+"\n"+Source+"\n"+Detail; } }
     }
     internal class Proc {
@@ -46,6 +48,22 @@ namespace PortTray {
             finally { LocalFree(ptr); }
         }
         public static string Leaf(string s) { return (s??"").Replace('/','\\').Split('\\').Last(); }
+        internal static bool SamePath(string x,string y){return String.Equals((x??"").Replace('/','\\'),(y??"").Replace('/','\\'),StringComparison.OrdinalIgnoreCase);}
+        internal static bool OwnsScript(ManagementBaseObject w,string entry) {
+            var a=Launch.Split(Convert.ToString(w["CommandLine"])); if(a.Length<2)return false;
+            string host=Path.GetFileNameWithoutExtension(Convert.ToString(w["Name"])).ToLowerInvariant();
+            string ext=Path.GetExtension(entry).ToLowerInvariant();
+            if((host=="python"||host=="pythonw")&&(ext==".py"||ext==".pyw")){
+                int i=1;while(i<a.Length && new[]{"-u","-B","-I","-E","-s","-S","-O","-OO","-Xutf8"}.Contains(a[i]))i++;
+                return i<a.Length && SamePath(a[i],entry);
+            }
+            if(host=="node"&&new[]{".js",".mjs",".cjs"}.Contains(ext))return SamePath(a[1],entry);
+            if(host=="pwsh" && ext==".ps1"){
+                int i=1;while(i<a.Length && new[]{"-NoProfile","-NoLogo","-NonInteractive"}.Contains(a[i],StringComparer.OrdinalIgnoreCase))i++;
+                return i+1<a.Length && a[i].Equals("-File",StringComparison.OrdinalIgnoreCase) && SamePath(a[i+1],entry);
+            }
+            return false;
+        }
         public static bool IsRuntime(string name) { return Runtime.IsMatch(Leaf(name)); }
         public static string[] Scripts(string[] args) {
             var list=new List<string>();
@@ -179,11 +197,11 @@ namespace PortTray {
             foreach(var ep in sockets.Where(s=>!ps.ContainsKey(s.Pid))) AddPort(ep,ep.Pid==0?"系统 / 无所属进程":"进程已结束或不可见","—","快照未取得对应进程。");
             var records=Registrations.Read(Warnings);
             Registrations.Join(records,Rows,ps.Values.ToList(),sockets,sources);
-            var dashboard=records.Where(x=>Launch.Leaf(x.entry).Equals("bili_dashboard.py",StringComparison.OrdinalIgnoreCase)).Select(x=>x.entry).FirstOrDefault();
+            var dashboard=records.FirstOrDefault(x=>Launch.Leaf(x.entry).Equals("bili_dashboard.py",StringComparison.OrdinalIgnoreCase));
             if(dashboard!=null && onlineDashboard.Count==0) {
                 bool busy=sockets.Any(x=>x.Protocol=="TCP" && !x.Connection && x.Port==8769 && new[]{"127.0.0.1","0.0.0.0","::"}.Contains(x.Local));
                 Rows.Add(new Entry{Group=Billion,Name="DSH + YonCode 总览",Status=busy?"端口已占用":"未监听",Value="预设 TCP 8769",Source="本机已安装",Port=8769,
-                    Detail="总览脚本："+dashboard+"\r\n手动启动：python \""+dashboard+"\"\r\n打开地址：http://127.0.0.1:8769/"});
+                    RelatedIds=new List<string>{dashboard.id},Detail="总览脚本："+dashboard.entry+"\r\n手动启动：python \""+dashboard.entry+"\"\r\n打开地址：http://127.0.0.1:8769/"});
             }
             WebPanels.Attach(Rows);
         }
